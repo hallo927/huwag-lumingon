@@ -36,6 +36,12 @@ export default {
       if (!allowed(req, env)) return json({ e: 'origin' }, 403);
       return room.fetch(req);
     }
+    // the big files are stored already compressed with brotli (a third smaller than on-the-fly). names carry a hash, so they are kept for a year
+    if (/^\/data\/[\w-]+\.(wasm|pack)$/.test(path)) {
+      const r = await env.ASSETS.fetch(new Request(url.origin + path, { method: req.method, headers: req.headers.has('if-none-match') ? { 'if-none-match': req.headers.get('if-none-match') } : {} })); if (!r.ok) return r;
+      const h = new Headers({ 'content-type': path.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream', 'content-encoding': 'br', 'cache-control': 'public, max-age=31536000, immutable, no-transform', 'x-content-type-options': 'nosniff', vary: 'accept-encoding' });
+      if (r.headers.get('etag')) h.set('etag', r.headers.get('etag')); return new Response(r.body, { headers: h, encodeBody: 'manual' });
+    }
     if (path.startsWith('/api/') || path.startsWith('/ws/')) return json({ e: 'not_found' }, 404);
     return env.ASSETS.fetch(req);
   },

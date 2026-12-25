@@ -201,16 +201,18 @@ const HL = window.HL = {
 
 // ------------------------------------------------------------------ a hidden tab must not freeze the night for everyone else
 // Browsers stop drawing in background tabs. While you are in a room, a small timer keeps the game ticking instead.
-const raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window); let wait = new Map(), id = 1e9, w = null;
+const raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window); let wait = new Map(), id = 1e9, w = null, drawn = performance.now();
 const flush = () => { const l = [...wait.values()]; wait = new Map(); const n = performance.now(); for (const e of l) { if (e.r) caf(e.r); e.f(n); } };
-window.requestAnimationFrame = f => { const k = ++id, e = { f, r: 0 }; wait.set(k, e); if (!document.hidden) e.r = raf(n => { if (wait.delete(k)) f(n); }); return k; };
+window.requestAnimationFrame = f => { const k = ++id, e = { f, r: 0 }; wait.set(k, e); if (!document.hidden) e.r = raf(n => { drawn = performance.now(); if (wait.delete(k)) f(n); }); return k; };
 window.cancelAnimationFrame = k => { const e = wait.get(k); if (e) { caf(e.r); wait.delete(k); } else caf(k); };
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (!st.on) return; if (!w) try { w = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),40)'], { type: 'text/javascript' }))); w.onmessage = () => { if (document.hidden && st.on) flush(); }; } catch { setInterval(() => { if (document.hidden && st.on) flush(); }, 50); } }
   else for (const [k, e] of wait) if (!e.r) e.r = raf(n => { if (wait.delete(k)) e.f(n); });
 });
+setInterval(() => { if (document.hidden || !st.on || !wait.size) { drawn = performance.now(); return; } if (performance.now() - drawn > 400) flush(); }, 60); // the window is covered: no frames come, but friends are still playing
 window.addEventListener('pagehide', () => { for (const p of st.people.values()) hang(p); });
 
-HL.ready = fetch('api/health', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { HL.online = j?.game === 'huwag-lumingon'; }).catch(() => {});
+const health = n => { const c = new AbortController(), t = setTimeout(() => c.abort(), 5000); return fetch('api/health', { cache: 'no-store', signal: c.signal }).then(r => r.ok ? r.json() : null).then(j => { HL.online = j?.game === 'huwag-lumingon'; }).catch(() => n > 1 ? health(n - 1) : null).finally(() => clearTimeout(t)); };
+HL.ready = health(3);
 build();
 })();

@@ -1,6 +1,6 @@
 // Runs the real Worker code on this computer, with small stand-ins for the parts Cloudflare provides.
 // For development and tests only:  node dev/server.mjs [port] [folder with the game files]
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module';
+import http from 'node:http'; import zlib from 'node:zlib'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module';
 const req_ = createRequire(import.meta.url); let ws; try { ws = req_('ws'); } catch { ws = req_('/opt/npm-tools/node_modules/ws'); }
 const PORT = Number(process.argv[2] || 8787), DIR = path.resolve(process.argv[3] || new URL('../public', import.meta.url).pathname);
 const Base = globalThis.Response;
@@ -31,7 +31,7 @@ const srv = http.createServer(async (q, a) => {
     for (const [id, x] of rooms) { clearTimeout(x.st.tm); for (const s of x.st.getWebSockets()) s.close(1012, 'restart'); rooms.delete(id); } a.end('ok'); return; }
   if (q.url === '/__sleep' && process.env.HL_TEST) { for (const x of rooms.values()) x.o = new GameRoom(x.st, env); await Promise.all([...rooms.values()].map(x => x.st.ready)); a.end('ok'); return; } // what Cloudflare does to a quiet room
   if (q.url === '/__stats' && process.env.HL_TEST) { a.end(JSON.stringify([...rooms].map(([id, x]) => ({ id, ...x.o.room?.stats, players: Object.keys(x.o.room?.R?.players || {}).length })))); return; }
-  try { const r = await worker.fetch(request(q), env); a.writeHead(r.status, Object.fromEntries(r.headers)); a.end(Buffer.from(await r.arrayBuffer())); } catch (e) { console.error(e); a.writeHead(500); a.end(); }
+  try { const r = await worker.fetch(request(q), env); const h = Object.fromEntries(r.headers); let b = Buffer.from(await r.arrayBuffer()); if (h['content-encoding'] === 'br' && !/\bbr\b/.test(q.headers['accept-encoding'] || '')) { b = zlib.brotliDecompressSync(b); delete h['content-encoding']; } a.writeHead(r.status, h); a.end(b); } catch (e) { console.error(e); a.writeHead(500); a.end(); }
 });
 const wss = new ws.WebSocketServer({ noServer: true, maxPayload: 32 << 20 });
 srv.on('upgrade', async (q, sock, head) => {

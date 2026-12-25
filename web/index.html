@@ -3,15 +3,17 @@
 <head>
 <meta charset="utf-8">
 <title>HUWAG LUMINGON</title>
-<meta name="claude:search" content="HUWAG LUMINGON, a playable first-person psychological horror game set in a rainy Philippine barangay at 2:47 AM. The player explores with a flashlight and phone, finds parts for a broken motorcycle, and is followed by a White Lady. Dark 3D browser game made in Godot, played with keyboard and mouse. Filipino dialogue with English subtitles.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="A Filipino first-person horror game for 1 to 4 players. Plays in the browser.">
+<link rel="preload" href="poster.jpg" as="image" fetchpriority="high">
 <style>
 :root{color-scheme:dark;--ink:#e0d9c7;--lamp:#f0a357;--night:#05070a}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--night);color:var(--ink);font:17px/1.5 "Barlow Condensed",sans-serif;overflow:hidden}
+html,body{margin:0;height:100%;background:var(--night);color:var(--ink);font:17px/1.5 "Barlow Condensed",system-ui,sans-serif;overflow:hidden}
 #canvas{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none}
-#door{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:clamp(20px,5vw,72px);background:linear-gradient(0deg,rgba(3,4,6,.94),rgba(3,4,6,.15) 65%),url(poster.jpg) center/cover}
-#door[hidden],#full[hidden]{display:none}
+#door{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:clamp(20px,5vw,72px);background:linear-gradient(0deg,rgba(3,4,6,.94),rgba(3,4,6,.15) 65%),url(poster.jpg) center/cover;transition:opacity .5s}
+#door.gone{opacity:0;pointer-events:none}
+#door[hidden],#full[hidden],[hidden]{display:none!important}
 h1{font:300 clamp(40px,8vw,96px)/1 Spectral,Georgia,serif;letter-spacing:.06em;margin:0}
 h1 i{display:inline-block;transform:scaleX(-1);font-style:normal;color:var(--lamp)}
 p{margin:10px 0 0;max-width:62ch}
@@ -19,71 +21,25 @@ button{font:inherit;font-size:21px;min-height:48px;padding:8px 26px;margin-top:2
 button:disabled{background:#2c2a28;color:#b7b0a2;cursor:default}
 button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 .keys{color:#bdb6a6;font-size:16px}
+#bar{height:3px;width:min(420px,80vw);background:#2c2a28;margin-top:12px}#bar i{display:block;height:100%;width:0;background:var(--lamp);transition:width .2s}
 #full{position:fixed;right:12px;top:12px;margin:0;font-size:15px;min-height:36px;padding:4px 12px;background:rgba(20,18,16,.75);color:var(--ink)}
 </style>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500&family=Spectral:wght@300&display=swap">
+<link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500&family=Spectral:wght@300&display=swap">
 </head>
 <body>
 <canvas id="canvas" tabindex="0">Your browser cannot show this game.</canvas>
 <main id="door">
 <h1>HUWAG LUMIN<i>G</i>ON</h1>
 <p>Hindi lahat ng sumusunod sa'yo ay tao.</p>
-<p class="keys">W A S D walk, mouse look, Shift run, C crouch, E interact, 1 to 5 items, click to use or strike, right click block, G drop, F flashlight, J journal, Esc pause. Needs a keyboard and mouse. Contains flashing lightning.</p>
+<p class="keys">W A S D walk, mouse look, Shift run, C crouch, E interact, 1 to 5 items, click to use or strike, right click block, G drop, F flashlight, J journal, Esc pause. Needs a keyboard and mouse. Contains flashing lightning, death and pursuit. Flashes can be reduced in Settings. Best with headphones, in the dark.</p>
 <p class="keys" id="net" hidden>Online: play alone or with up to three friends. Create a room, send the link, and everyone plays in the browser. Hold V to talk, B for the walkie-talkie, Enter to chat.</p>
 <button id="go" disabled>Loading</button>
+<div id="bar" role="progressbar" aria-label="Loading"><i></i></div>
 <p class="keys" id="note" role="status"></p>
 </main>
 <button id="full" hidden>Full screen</button>
 <script src="comms.js"></script>
-<script src="godot.js"></script>
-<script>
-{
-const FILES={"godot.wasm": {"size": 37700666, "type": "application/wasm", "parts": [["data/wasm0.txt", 6291456], ["data/wasm1.txt", 6241776]]}, "godot.pck": {"size": 49850192, "type": "application/octet-stream", "parts": [["data/pck0.txt", 6291456], ["data/pck1.txt", 6291456], ["data/pck2.txt", 6291456], ["data/pck3.txt", 6291456], ["data/pck4.txt", 6291456], ["data/pck5.txt", 6291456], ["data/pck6.txt", 6291456], ["data/pck7.txt", 386492]]}};
-const go=document.getElementById('go'),door=document.getElementById('door'),note=document.getElementById('note'),full=document.getElementById('full'),canvas=document.getElementById('canvas');
-const all=Object.values(FILES).flatMap(f=>f.parts),total=all.reduce((a,p)=>a+p[1],0);let got=0;
-const fail=m=>{note.textContent=m;go.disabled=true;go.textContent='Could not start';door.hidden=false};
-// the pieces travel as base64 text
-function unpack(t){
-  if(Uint8Array.fromBase64)return Uint8Array.fromBase64(t);
-  const b=atob(t),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;
-}
-async function part([url,size]){
-  for(let t=0;;t++){
-    let mine=0;
-    try{
-      const r=await nativeFetch(url);if(!r.ok)throw new Error(url+' '+r.status);
-      const rd=r.body.getReader(),out=[];
-      for(;;){const{done,value}=await rd.read();if(done)break;out.push(value);mine+=value.length;got+=value.length;go.textContent='Loading '+Math.min(99,Math.floor(got/total*100))+'%'}
-      return url.endsWith('.txt')?new Blob([unpack(await new Blob(out).text())]):new Blob(out);
-    }catch(e){got-=mine;if(t>1)throw e}
-  }
-}
-const nativeFetch=window.fetch.bind(window),blobs={};
-// Godot asks for two large files; hand it the pieces, joined and unpacked
-window.fetch=(u,o)=>{
-  const n=String(u&&u.url||u).split('/').pop().split('?')[0],f=FILES[n];
-  if(!f)return nativeFetch(u,o);
-  return Promise.resolve(new Response(blobs[n].stream().pipeThrough(new DecompressionStream('gzip')),{headers:{'Content-Type':f.type,'Content-Length':String(f.size)}}));
-};
-(async()=>{
-  HL.ready.then(()=>{document.getElementById('net').hidden=!HL.online;const q=HL.invited();if(HL.online&&q&&go.disabled)note.textContent='You are invited to room '+q.split('|')[0]+'.'});
-  const miss=Engine.getMissingFeatures({threads:false});
-  if(miss.length){fail('This browser is missing: '+miss.join(', '));return}
-  try{for(const[n,f]of Object.entries(FILES))blobs[n]=new Blob(await Promise.all(f.parts.map(part)))}
-  catch(e){fail('The download failed. Reload the page to try again.');return}
-  go.disabled=false;go.textContent='Play';go.focus();
-})();
-go.addEventListener('click',async()=>{
-  await HL.ready;
-  go.disabled=true;go.textContent='Starting';note.textContent='The first start takes a few seconds while the barangay is built.';
-  const engine=new Engine({args:window.HL_ARGS||[],canvas,canvasResizePolicy:2,executable:'godot',mainPack:'godot.pck',experimentalVK:false,focusCanvas:true,gdextensionLibs:[],fileSizes:{'godot.pck':FILES['godot.pck'].size,'godot.wasm':FILES['godot.wasm'].size}});
-  try{await engine.startGame();door.hidden=true;full.hidden=!document.fullscreenEnabled;canvas.focus()}
-  catch(e){fail('The game could not start: '+(e&&e.message||e))}
-});
-full.addEventListener('click',()=>{document.documentElement.requestFullscreen().then(()=>canvas.focus()).catch(()=>{})});
-document.addEventListener('fullscreenchange',()=>{full.hidden=!!document.fullscreenElement});
-document.addEventListener('pointerlockchange',()=>{full.style.opacity=document.pointerLockElement?'0':'1'});
-}
-</script>
+<script src="warm.js"></script>
+<script src="boot.js"></script>
 </body>
 </html>
