@@ -35,7 +35,7 @@ async def until(f,t=15):
         await asyncio.sleep(.3)
     return False
 async def voice():
-    req=urllib.request.Request(BASE+'/api/rooms',method='POST');code=json.load(urllib.request.urlopen(req))['code'];other=json.load(urllib.request.urlopen(urllib.request.Request(BASE+'/api/rooms',method='POST')))['code']
+    mk=lambda:json.load(urllib.request.urlopen(urllib.request.Request(BASE+'/api/rooms',method='POST',headers={'User-Agent':'huwag-lumingon-test'})))['code'];code,other=mk(),mk()
     async with async_playwright() as pw:
         A,B,C=[await (await V().open(pw,i,i!=2)).enter(code) for i in range(3)];X=await (await V().open(pw,3)).enter(other)
         ck('nobody is asked for a microphone until they press the button',await A.js("HL.st.mic===null"))
