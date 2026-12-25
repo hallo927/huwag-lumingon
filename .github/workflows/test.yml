@@ -1,0 +1,17 @@
+name: Room server tests
+on: [push, workflow_dispatch]
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - name: The same tests on Cloudflare's own runtime
+        run: |
+          npx wrangler dev --port 8788 > wrangler.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8788/api/health && break; sleep 1; done
+          BASE=http://127.0.0.1:8788 node test/room.test.mjs || { tail -50 wrangler.log; exit 1; }
