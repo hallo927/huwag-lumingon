@@ -6,7 +6,7 @@ const PORT = Number(process.argv[2] || 8787), DIR = path.resolve(process.argv[3]
 const Base = globalThis.Response;
 globalThis.Response = class extends Base { constructor(b, i = {}) { const up = i.status === 101; super(b, up ? { ...i, status: 200 } : i); if (up) { this.webSocket = i.webSocket; Object.defineProperty(this, 'status', { value: 101 }); } } };
 globalThis.WebSocketRequestResponsePair = class { constructor(a, b) { this.request = a; this.response = b; } };
-class Half { constructor() { this.q = []; this.open = true; } send(d) { if (!this.open) throw new Error('closed'); this.real ? this.real.send(d) : this.q.push(d); } close(c, r) { this.open = false; this.real ? this.real.close(c >= 3000 || c === 1000 ? c : 1000, r) : (this.shut = [c, r]); } }
+class Half { constructor() { this.q = []; this.open = true; } send(d) { if (!this.open) throw new Error('closed'); this.real ? this.real.send(d) : this.q.push(d); } serializeAttachment(t) { this.note = structuredClone(t); } deserializeAttachment() { return this.note; } close(c, r) { this.open = false; this.real ? this.real.close(c >= 3000 || c === 1000 ? c : 1000, r) : (this.shut = [c, r]); } }
 globalThis.WebSocketPair = function () { const s = new Half(); return { 0: { server: s }, 1: s }; };
 const { default: worker, GameRoom } = await import('../src/index.js');
 const rooms = new Map(), disks = new Map();
@@ -29,6 +29,7 @@ const request = q => new Request(`http://${q.headers.host}${q.url}`, { method: q
 const srv = http.createServer(async (q, a) => {
   if (q.url === '/__restart' && process.env.HL_TEST) { // pretend Cloudflare moved every room to another machine
     for (const [id, x] of rooms) { clearTimeout(x.st.tm); for (const s of x.st.getWebSockets()) s.close(1012, 'restart'); rooms.delete(id); } a.end('ok'); return; }
+  if (q.url === '/__sleep' && process.env.HL_TEST) { for (const x of rooms.values()) x.o = new GameRoom(x.st, env); await Promise.all([...rooms.values()].map(x => x.st.ready)); a.end('ok'); return; } // what Cloudflare does to a quiet room
   if (q.url === '/__stats' && process.env.HL_TEST) { a.end(JSON.stringify([...rooms].map(([id, x]) => ({ id, ...x.o.room?.stats, players: Object.keys(x.o.room?.R?.players || {}).length })))); return; }
   try { const r = await worker.fetch(request(q), env); a.writeHead(r.status, Object.fromEntries(r.headers)); a.end(Buffer.from(await r.arrayBuffer())); } catch (e) { console.error(e); a.writeHead(500); a.end(); }
 });

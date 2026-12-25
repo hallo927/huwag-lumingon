@@ -53,10 +53,8 @@ export class GameRoom {
         close: (ws, c, r) => { try { ws.close(c, r); } catch { /* already closed */ } },
         save: (k, v) => { if (v == null) st.delete(k); else st.put(k, v); }, wipe: () => st.deleteAll(), alarm: t => st.setAlarm(t),
         pinged: ws => state.getWebSocketAutoResponseTimestamp?.(ws)?.getTime() || 0,
-      }, stored.room ? stored : null);
-      for (const ws of state.getWebSockets()) { // woken from sleep, or restarted: ask everyone to say hello again
-        this.room.open(ws); try { ws.send('{"t":"rehello"}'); } catch { /* gone */ }
-      }
+        tag: (ws, t) => { try { ws.serializeAttachment(t); } catch { /* closing */ } },
+      }, stored.room ? stored : null, state.getWebSockets().map(ws => [ws, ws.deserializeAttachment?.()]));
     });
   }
   async fetch(req) {

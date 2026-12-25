@@ -41,11 +41,20 @@ export function checkSave(d, prev, cfg) {
 
 export class Room {
   /** io: {now(), send(conn, data), close(conn, code, why), save(key, value), wipe(), alarm(ts), random(), ice()} */
-  constructor(io, stored) {
+  constructor(io, stored, awake = []) {
     this.io = io; this.boot = Math.floor(io.random() * 0xffffffff).toString(36); this.mem = new Map(); this.conns = new Map();
     this.R = stored?.room ?? null; this.saveData = stored?.save ?? null; this.hist = stored?.hist ?? [];
     this.stats = { frames: 0, bytesIn: 0, bytesOut: 0, dropped: 0 };
-    if (this.R) for (const u in this.R.players) if (!this.R.players[u].away) this.R.players[u].away = io.now(); // until they say hello again
+    // Cloudflare lets a quiet room sleep and wakes it with its sockets still open. each socket carries a note of whose it is
+    if (this.R) for (const [conn, tag] of awake) {
+      const p = this.R.players[tag?.u]; this.conns.set(conn, p ? tag.u : ''); if (!p) continue;
+      const m = this.fresh(tag.u, conn); m.voice = !!tag.voice; m.loaded = this.R.started && tag.g === this.R.g; this.mem.set(tag.u, m); p.away = 0;
+    }
+    if (this.R) for (const u in this.R.players) if (!this.mem.has(u) && !this.R.players[u].away) this.R.players[u].away = io.now();
+    if (this.R?.started) { // packet counts were forgotten, so both ends start counting again
+      const h = this.mem.get(this.R.host); if (h?.loaded) this.tell(this.R.host, { t: 'keep' });
+      for (const u of [...this.mem.keys()]) if (u !== this.R.host && this.mem.get(u).loaded) this.again(u, 'resync');
+    }
   }
   create(code) { this.R = { code, made: this.io.now(), g: 0, started: false, startedAt: 0, host: '', next: 2, ord: 0, cfg: { seed: 0, diff: 1, cont: false }, players: {}, empty: this.io.now() }; this.keep(); this.plan(); }
   exists() { return !!this.R; }
@@ -67,6 +76,7 @@ export class Room {
     fr: new Bucket(h ? 70 : 35, h ? 300 : 120, n), by: new Bucket(h ? 500e3 : 48e3, h ? 4e6 : 400e3, n), js: new Bucket(12, 90, n), ch: new Bucket(.6, 5, n), last: '', rep: 0 }; }
 
   // ---------------------------------------------------------------- coming in
+  tag(u) { const m = this.mem.get(u); if (m?.conn) this.io.tag?.(m.conn, { u, voice: !!m.voice, g: m.loaded ? this.R.g : 0 }); }
   open(conn) { this.conns.set(conn, ''); }
   message(conn, data) {
     const u = this.conns.get(conn);
@@ -105,13 +115,14 @@ export class Room {
     let m = old;
     if (resumed) { m.conn = conn; m.seen = this.io.now(); this.ack(m, o.ack >>> 0); }
     else { m = this.fresh(u, conn); if (old && o.alive) m.voice = old.voice; this.mem.set(u, m); }
+    this.tag(u);
     this.io.send(conn, JSON.stringify({ t: 'welcome', code: this.R.code, tok: p.tok, uid: u, peer: p.peer, name: p.name, host: u === this.R.host, boot: this.boot, g: this.R.g, started: this.R.started, resumed, recv: resumed ? m.recv : 0, now: this.io.now(), hist: this.hist, ice: await this.io.ice() }));
     if (this.mem.get(u)?.conn !== conn) return; // left while the ice servers were being fetched
     if (resumed) { for (const f of m.out) this.io.send(conn, f.b); if (wasAway) this.cast({ t: 'here', peer: p.peer }, u); this.roster(); this.keep(); this.plan(); return; }
     this.roster(); this.keep();
     if (this.R.started) {
       if (u === this.R.host) {
-        if (same) { m.loaded = true; this.io.send(conn, JSON.stringify({ t: 'keep' })); for (const [k, q] of this.mem) if (k !== u && q.conn && q.loaded) this.again(k, 'resync'); } // the server restarted, the host's game did not
+        if (same) { m.loaded = true; this.tag(u); this.io.send(conn, JSON.stringify({ t: 'keep' })); for (const [k, q] of this.mem) if (k !== u && q.conn && q.loaded) this.again(k, 'resync'); } // the server restarted, the host's game did not
         else this.begin('host_back');
       } else { if (old?.loaded) this.cast({ t: 'gone', peer: p.peer }, u); this.tell(u, this.startMsg(u, back ? 'rejoin' : 'late')); }
     }
@@ -119,7 +130,7 @@ export class Room {
   }
   unique(n) { const used = this.all().map(([, p]) => p.name.toLowerCase()); if (!used.includes(n.toLowerCase())) return n; for (let i = 2; i < 9; i++) { const x = `${n.slice(0, 14)} ${i}`; if (!used.includes(x.toLowerCase())) return x; } return n; }
   token() { let s = ''; for (let i = 0; i < 6; i++) s += Math.floor(this.io.random() * 0x100000000).toString(36).padStart(7, '0'); return s; }
-  again(u, why) { const p = this.R.players[u], { conn, voice } = this.mem.get(u); this.cast({ t: 'gone', peer: p.peer }, u); this.mem.set(u, { ...this.fresh(u, conn), voice }); this.tell(u, this.startMsg(u, why)); }
+  again(u, why) { const p = this.R.players[u], { conn, voice } = this.mem.get(u); this.cast({ t: 'gone', peer: p.peer }, u); this.mem.set(u, { ...this.fresh(u, conn), voice }); this.tag(u); this.tell(u, this.startMsg(u, why)); }
 
   closed(conn) {
     const u = this.conns.get(conn); this.conns.delete(conn); if (!u) return;
@@ -170,7 +181,7 @@ export class Room {
   }
   on_loaded(u, p, o, m) {
     if (!this.R.started || o.g !== this.R.g || m.loaded) return;
-    m.loaded = true; for (const [k, q] of this.mem) if (k !== u && q.loaded) this.tell(u, { t: 'loaded', peer: this.R.players[k].peer });
+    m.loaded = true; this.tag(u); for (const [k, q] of this.mem) if (k !== u && q.loaded) this.tell(u, { t: 'loaded', peer: this.R.players[k].peer });
     for (const [k, q] of this.mem) if (k !== u && q.loaded) this.tell(k, { t: 'loaded', peer: p.peer });
   }
   on_over(u) { if (u !== this.R.host || !this.R.started) return; this.R.started = false; for (const [k, p] of this.all()) p.ready = false; this.roster(); this.keep(); this.plan(); }
@@ -205,7 +216,7 @@ export class Room {
   }
   /** voice connections are set up browser to browser. the room only passes the notes along, and only inside itself */
   on_sig(u, p, o) { const to = typeof o.to === 'string' && this.R.players[o.to] ? o.to : ''; if (!to || to === u || JSON.stringify(o.d ?? null).length > 16384) return; this.tell(to, { t: 'sig', from: u, d: o.d }); }
-  on_voice(u, p, o, m) { m.voice = !!o.on; this.roster(); }
+  on_voice(u, p, o, m) { m.voice = !!o.on; this.tag(u); this.roster(); }
   on_talk(u, p, o, m) { this.talk(u, m, [0, 1, 2].includes(o.m) ? o.m : 0); }
   talk(u, m, v) { if (m.talk === v) return; m.talk = v; const p = this.R.players[u]; if (p) this.cast({ t: 'talk', uid: u, peer: p.peer, m: v }, u); }
 

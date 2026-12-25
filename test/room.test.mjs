@@ -38,6 +38,9 @@ ck('health', (await (await fetch(BASE + '/api/health')).json()).ok);
   for (let i = 0; i < 14; i++) c.say({ t: 'chat', s: 'spam ' + i }); await sleep(400); const n = b.m.filter(x => x.t === 'chat' && x.name === c.w.name).length; ck(`spam is held back (${n} of 14 got through)`, n >= 3 && n <= 7); ck('the spammer is told', !!(await c.want('err', 500, x => x.e === 'chat_slow')));
   for (let i = 0; i < 4; i++) d.say({ t: 'chat', s: 'same' }); await sleep(300); ck('repeating yourself is held back', b.m.filter(x => x.t === 'chat' && x.s === 'same').length === 2);
   b.say({ t: 'chat', s: 'pretend', name: 'Ana', peer: 1 }); const z = await a.want('chat', 1500, x => x.s === 'pretend'); ck('nobody can chat as someone else', z?.name === 'ana 2' && z.peer !== 1);
+  // Cloudflare puts a quiet room to sleep after about ten seconds. nobody should notice
+  if (LOCAL) await fetch(BASE + '/__sleep'); else await sleep(14000);
+  a.m = []; b.say({ t: 'chat', s: 'still here' }); ck('a sleeping lobby wakes up knowing everyone', (await a.want('chat', 3000, x => x.s === 'still here'))?.name === 'ana 2'); b.say({ t: 'ready', r: false }); b.say({ t: 'ready', r: true }); ck('and still takes orders', (await a.want('roster', 1500, x => x.p[1]?.ready))?.p.every(x => !x.away));
   // voice notes
   b.say({ t: 'sig', to: a.w.uid, d: { sdp: 'o' } }); ck('voice setup is passed to the right person only', (await a.want('sig'))?.from === b.w.uid && !(await c.want('sig', 200))); b.say({ t: 'talk', m: 2 }); ck('talking state is shared', (await a.want('talk'))?.m === 2);
   // isolation
@@ -62,6 +65,8 @@ ck('health', (await (await fetch(BASE + '/api/health')).json()).ok);
   // host refreshes
   b.load(); c.load(); await sleep(100); b.ws.close(); b.extra = { tok: b.w.tok }; await b.go(); const hs = await b.start(); ck('when the host refreshes, the night restarts from the checkpoint', hs?.why === 'host_back' && hs.save?.s.ch === 2 && (await c.start())?.g === hs.g);
   if (LOCAL) { b.load(); c.load(); await sleep(150); await fetch(BASE + '/__restart'); await sleep(200); for (const p of [b, c]) { p.extra = { tok: p.w.tok, alive: true, g: p.g, boot: p.w.boot, ack: p.recv }; } b.m = []; await b.go(); ck('if Cloudflare restarts the room, the host keeps playing', !!(await b.want('keep', 1000)) && !(await b.want('start', 200))); await c.go(); ck('and the others are brought back in', (await c.start())?.why === 'rejoin'); }
+  { // a night that goes quiet, then moves again
+    const [, h, j] = await night(2); h.send(0, 'one'); await j.wantF('one'); h.m = []; if (LOCAL) await fetch(BASE + '/__sleep'); else await sleep(14000); j.say({ t: 'chat', s: 'wake' }); ck('a sleeping night wakes up', !!(await h.want('chat', 3000)) && !!(await h.want('keep', 1500))); h.seq = 0; h.recv = 0; ck('and friends are brought back in step', (await j.start())?.why === 'resync'); j.load(); await h.want('loaded', 1500); h.send(0, 'two'); ck('and packets flow again', !!(await j.wantF('two'))); h.ws.close(); j.ws.close(); }
   // flood
   c.load(); await sleep(100); for (let i = 0; i < 900; i++) c.send(1, 'f' + i, false); await sleep(500); ck('a flood is cut off', c.shut !== null || a.f.length < 600, c.shut); for (const p of [b, c, d]) p.ws.close();
 }
