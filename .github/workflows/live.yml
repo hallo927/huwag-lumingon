@@ -1,9 +1,9 @@
 name: Check the live site
-on: { workflow_dispatch: { inputs: { base: { description: Site address, required: true } } } }
+on: { workflow_dispatch: { inputs: { base: { description: Site address, required: true }, only: { description: 'JSON list of checks, empty for all', default: '' } } } }
 permissions: { contents: read }
 jobs:
   live:
-    strategy: { fail-fast: false, matrix: { t: [room, voice, ui] } }
+    strategy: { fail-fast: false, matrix: { t: "${{ fromJSON(inputs.only || '[\"room\",\"voice\",\"ui\",\"perf25\",\"perf0\"]') }}" } }
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env: { BASE: '${{ inputs.base }}', SHOTS: shots }
@@ -19,6 +19,10 @@ jobs:
         run: python test/voice.py
       - if: matrix.t == 'ui'
         run: python test/browsers.py ui
-      - if: always() && matrix.t == 'ui'
+      - if: matrix.t == 'perf25'
+        run: python test/perf.py 25 mbps25
+      - if: matrix.t == 'perf0'
+        run: python test/perf.py 0 fast
+      - if: always() && matrix.t != 'room' && matrix.t != 'voice'
         uses: actions/upload-artifact@v4
-        with: { name: pictures, path: shots, if-no-files-found: ignore }
+        with: { name: 'pictures-${{ matrix.t }}', path: shots, if-no-files-found: ignore }
