@@ -38,7 +38,7 @@ async function main() {
   let seen = false; try { seen = localStorage.getItem('hl_engine') === F.files.wasm.url; localStorage.setItem('hl_engine', F.files.wasm.url); } catch { /* private window */ }
   window.BOOT_WASM = async () => {
     for (let t = 0; ; t++) { try {
-      const r = await fetch(F.files.wasm.url, { priority: 'high' }); if (!r.ok) throw new Error('engine ' + r.status); if (seen) { w.done = true; over(); show(); return r; }
+      const r = await fetch(F.files.wasm.url, { priority: 'high' }); if (!r.ok) throw new Error('engine ' + r.status); if (seen) { w.done = true; show(); return r; }     // everything is already on this computer, so the processor is the slow part: the rest waits until the engine is up
       const c = r.clone().body.getReader(); (async () => { for (;;) { const { done, value } = await c.read(); if (done) break; w.got += value.length; show(); } w.done = true; mark('engine_file'); over(); show(); })().catch(over); return r;
     } catch (e) { if (t > 1) throw e; B.tries++; await new Promise(q => setTimeout(q, 800 * (t + 1))); } }
   };
